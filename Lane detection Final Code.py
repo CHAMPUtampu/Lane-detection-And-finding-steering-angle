@@ -1,34 +1,34 @@
 import cv2
 import numpy as np
 import Utilities
- 
+
 curveList = []
 avgVal=10
- 
-def getLaneCurve(img,display=2):
-     imgCopy = img.copy()
+
+def getLaneCurve(img, display=2):
+    imgCopy = img.copy()
     imgResult = img.copy()
-   
+
     #### STEP 1 (thresh holding)
     imgThres = Utilities.thresholding(img)
- 
+
     #### STEP 2
     hT, wT, c = img.shape
     points = Utilities.valTrackbars()
     imgWarp = Utilities.warpImg(imgThres,points,wT,hT)
     imgWarpPoints = Utilities.drawPoints(imgCopy,points)
- 
+
     #### STEP 3
     middlePoint,imgHist = Utilities.getHistogram(imgWarp,display=True,minPer=0.5,region=4)
     curveAveragePoint, imgHist = Utilities.getHistogram(imgWarp, display=True, minPer=0.9)
     curveRaw = curveAveragePoint - middlePoint
- 
+
     #### SETP 4
     curveList.append(curveRaw)
     if len(curveList)>avgVal:
         curveList.pop(0)
     curve = int(sum(curveList)/len(curveList))
- 
+
     #### STEP 5
     if display != 0:
         imgInvWarp = Utilities.warpImg(imgWarp, points, wT, hT, inv=True)
@@ -54,29 +54,70 @@ def getLaneCurve(img,display=2):
         cv2.imshow('ImageStack', imgStacked)
     elif display == 1:
         cv2.imshow('Resutlt', imgResult)
- 
+
     #### NORMALIZATION
     curve = curve/100
-    if curve>1: curve ==1
-    if curve<-1:curve == -1
- 
+    if curve > 1: curve = 1
+    if curve < -1: curve = -1
+
     return curve
- 
- 
+
+
 if __name__ == '__main__':
-    cap = cv2.VideoCapture(1)
-    intialTrackBarVals = [102, 80, 20, 214 ]
+    import sys
+    import os
+
+    # Video files for testing (use command line arg or default)
+    VIDEO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_videos")
+    VIDEOS = [
+        os.path.join(VIDEO_DIR, "solidWhiteRight.mp4"),
+        os.path.join(VIDEO_DIR, "solidYellowLeft.mp4"),
+        os.path.join(VIDEO_DIR, "challenge.mp4"),
+        os.path.join(VIDEO_DIR, "testvideo2.mp4"),
+    ]
+
+    # Pick video: pass index (0-3) as arg, or 0 by default
+    videoIdx = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+    videoPath = VIDEOS[videoIdx]
+    print(f"Playing: {os.path.basename(videoPath)}")
+    print("Press 'q' to quit, 'n' for next video")
+
+    cap = cv2.VideoCapture(videoPath)
+    if not cap.isOpened():
+        print(f"Error: Could not open video {videoPath}")
+        sys.exit(1)
+
+    intialTrackBarVals = [102, 80, 20, 214]
     Utilities.initializeTrackbars(intialTrackBarVals)
     frameCounter = 0
+
     while True:
         frameCounter += 1
         if cap.get(cv2.CAP_PROP_FRAME_COUNT) == frameCounter:
             cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
             frameCounter = 0
- 
+
         success, img = cap.read()
-        img = cv2.resize(img,(480,240))
-        curve = getLaneCurve(img,display=2)
-        print(curve)
-        #cv2.imshow('Vid',img)
-        cv2.waitKey(1)
+        if not success or img is None:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            frameCounter = 0
+            continue
+
+        img = cv2.resize(img, (480, 240))
+        curve = getLaneCurve(img, display=2)
+        print(f"Steering: {curve:.2f}")
+
+        key = cv2.waitKey(20) & 0xFF
+        if key == ord('q'):
+            break
+        elif key == ord('n'):
+            videoIdx = (videoIdx + 1) % len(VIDEOS)
+            videoPath = VIDEOS[videoIdx]
+            print(f"\nSwitching to: {os.path.basename(videoPath)}")
+            cap.release()
+            cap = cv2.VideoCapture(videoPath)
+            frameCounter = 0
+            curveList.clear()
+
+    cap.release()
+    cv2.destroyAllWindows()
