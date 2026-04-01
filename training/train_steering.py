@@ -66,7 +66,7 @@ BEST_CKPT_PATH = os.path.join(SAVED_MODELS_DIR, "steering_net_best.keras")
 # Hyper-parameters
 # ---------------------------------------------------------------------------
 BATCH_SIZE = 32
-EPOCHS = 50
+EPOCHS = 15
 LEARNING_RATE = 1e-4
 WEATHER_DEGRADE_PROB = 0.30   # fraction of training images to degrade on-the-fly
 

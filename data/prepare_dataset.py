@@ -33,6 +33,7 @@ Usage
 """
 
 import os
+import sys
 import csv
 import shutil
 import numpy as np
@@ -46,6 +47,9 @@ _tf = None
 # ---------------------------------------------------------------------------
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _PROJECT_ROOT = os.path.dirname(_THIS_DIR)
+
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
 
 UDACITY_DIR = os.path.join(_THIS_DIR, "udacity")
 PROCESSED_DIR = os.path.join(_THIS_DIR, "processed")
@@ -107,8 +111,12 @@ def prepare_dataset(
         If True, delete and re-create processed_dir.  Otherwise skip if it
         already exists.
     """
-    from data.download_dataset import load_data
-    from data.generate_weather import WEATHER_CONDITIONS as COND_FNS
+    try:
+        from data.download_dataset import load_data
+        from data.generate_weather import WEATHER_CONDITIONS as COND_FNS
+    except ModuleNotFoundError:
+        from download_dataset import load_data
+        from generate_weather import WEATHER_CONDITIONS as COND_FNS
 
     if os.path.isdir(processed_dir) and not overwrite:
         print(
@@ -340,7 +348,10 @@ if __name__ == "__main__":
         sys.exit(0)
 
     # Check raw data exists
-    from data.download_dataset import dataset_exists
+    try:
+        from data.download_dataset import dataset_exists
+    except ModuleNotFoundError:
+        from download_dataset import dataset_exists
     if not dataset_exists(UDACITY_DIR):
         print("Raw Udacity dataset not found.")
         print("Run: python3 data/download_dataset.py")

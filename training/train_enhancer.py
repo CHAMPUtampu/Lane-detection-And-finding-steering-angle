@@ -50,7 +50,7 @@ MODEL_SAVE_PATH = os.path.join(SAVED_MODELS_DIR, "image_enhancer.keras")
 # Hyper-parameters
 # ---------------------------------------------------------------------------
 BATCH_SIZE = 16        # smaller batch for memory — enhancer is larger
-EPOCHS = 25
+EPOCHS = 12
 LEARNING_RATE = 1e-3
 
 

@@ -7,8 +7,8 @@ Modules:
     prepare_dataset   - Orchestrate full dataset preparation and tf.data pipeline
 """
 
-from data.download_dataset import load_data
-from data.generate_weather import (
+from .download_dataset import load_data
+from .generate_weather import (
     add_clear,
     add_shadow,
     add_rain,

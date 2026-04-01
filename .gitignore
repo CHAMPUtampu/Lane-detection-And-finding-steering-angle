@@ -1,0 +1,17 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Large datasets (too big for git)
+data/udacity/
+data/processed/
+
+# IDE
+.vscode/
+.idea/
+
+# Exports/notes
+*.txt
+!requirements.txt

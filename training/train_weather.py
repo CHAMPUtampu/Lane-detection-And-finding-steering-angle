@@ -187,12 +187,14 @@ def train():
     cb_list = [
         callbacks.EarlyStopping(
             monitor="val_weather_class_accuracy",
+            mode="max",
             patience=3,
             restore_best_weights=True,
             verbose=1,
         ),
         callbacks.ReduceLROnPlateau(
             monitor="val_weather_class_accuracy",
+            mode="max",
             patience=2,
             factor=0.5,
             min_lr=1e-6,
@@ -201,6 +203,7 @@ def train():
         callbacks.ModelCheckpoint(
             filepath=MODEL_SAVE_PATH,
             monitor="val_weather_class_accuracy",
+            mode="max",
             save_best_only=True,
             verbose=1,
         ),

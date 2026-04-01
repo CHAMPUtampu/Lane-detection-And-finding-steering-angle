@@ -205,11 +205,19 @@ if __name__ == '__main__':
     # ---------------------------------------------------------------
     VIDEO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_videos")
     VIDEOS = [
-        os.path.join(VIDEO_DIR, "solidWhiteRight.mp4"),
-        os.path.join(VIDEO_DIR, "solidYellowLeft.mp4"),
-        os.path.join(VIDEO_DIR, "challenge.mp4"),
-        os.path.join(VIDEO_DIR, "testvideo2.mp4"),
+        os.path.join(VIDEO_DIR, "solidWhiteRight.mp4"),   # 0: clear, white lanes
+        os.path.join(VIDEO_DIR, "solidYellowLeft.mp4"),    # 1: clear, yellow lanes
+        os.path.join(VIDEO_DIR, "challenge.mp4"),          # 2: shadows, curves
+        os.path.join(VIDEO_DIR, "testvideo2.mp4"),         # 3: clear road
+        os.path.join(VIDEO_DIR, "night_fog.mp4"),          # 4: night + fog
+        os.path.join(VIDEO_DIR, "rain_driving.mp4"),       # 5: rain (download manually)
+        os.path.join(VIDEO_DIR, "night_highway.mp4"),      # 6: night (download manually)
     ]
+    # Filter to only videos that exist
+    VIDEOS = [v for v in VIDEOS if os.path.isfile(v)]
+    if not VIDEOS:
+        print("No test videos found in test_videos/")
+        sys.exit(1)
 
     videoIdx = args.video % len(VIDEOS)
     videoPath = VIDEOS[videoIdx]
