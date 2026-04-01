@@ -67,6 +67,65 @@ def getHistogram(img,minPer=0.1,display= False,region=1):
 
     return basePoint
 
+def getLaneCurveHeadless(img, initial_vals=None):
+    """
+    Compute the normalised lane-curve steering value without any GUI calls.
+
+    This is a headless version of the getLaneCurve logic defined in
+    'Lane detection Final Code.py'.  Instead of reading warp points from
+    OpenCV trackbars (which require a display), the warp points are computed
+    directly from ``initial_vals``.
+
+    Parameters
+    ----------
+    img : np.ndarray
+        BGR uint8 frame, expected at (240, 480, 3).  The caller is responsible
+        for resizing before passing.
+    initial_vals : list of int, optional
+        [widthTop, heightTop, widthBottom, heightBottom] used to compute the
+        perspective warp quad.  Defaults to [102, 80, 20, 214] — the same
+        defaults used in the interactive pipeline.
+
+    Returns
+    -------
+    float
+        Normalised steering curve value in [-1, 1].
+        Positive → right curve, negative → left curve.
+    """
+    if initial_vals is None:
+        initial_vals = [102, 80, 20, 214]
+
+    wT, hT = 480, 240
+
+    # Compute perspective warp points from initial_vals (same math as valTrackbars)
+    widthTop, heightTop, widthBottom, heightBottom = initial_vals
+    points = np.float32(
+        [
+            (widthTop, heightTop),
+            (wT - widthTop, heightTop),
+            (widthBottom, heightBottom),
+            (wT - widthBottom, heightBottom),
+        ]
+    )
+
+    # --- Thresholding ---
+    imgThres = thresholding(img)
+
+    # --- Perspective warp ---
+    imgWarp = warpImg(imgThres, points, wT, hT)
+
+    # --- Histogram analysis ---
+    middlePoint = getHistogram(imgWarp, display=False, minPer=0.5, region=4)
+    curveAveragePoint = getHistogram(imgWarp, display=False, minPer=0.9)
+    curveRaw = curveAveragePoint - middlePoint
+
+    # --- Normalise to [-1, 1] ---
+    curve = float(curveRaw) / 100.0
+    curve = max(-1.0, min(1.0, curve))
+
+    return curve
+
+
 def stackImages(scale,imgArray):
     rows = len(imgArray)
     cols = len(imgArray[0])
