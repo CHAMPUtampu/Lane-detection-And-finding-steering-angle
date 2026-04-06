@@ -7,6 +7,11 @@ All functions accept plain Python lists or numpy arrays.
 import numpy as np
 
 
+def mean_squared_error(y_true, y_pred):
+    """Mean squared error between true and predicted steering angles."""
+    return np.mean((np.array(y_true) - np.array(y_pred)) ** 2)
+
+
 def mean_absolute_error(y_true, y_pred):
     """Mean absolute error between true and predicted steering angles."""
     return np.mean(np.abs(np.array(y_true) - np.array(y_pred)))
@@ -56,6 +61,7 @@ def per_condition_metrics(y_true, y_pred, conditions):
         yt = [y_true[i] for i in mask]
         yp = [y_pred[i] for i in mask]
         results[cond] = {
+            "mse": mean_squared_error(yt, yp),
             "mae": mean_absolute_error(yt, yp),
             "rmse": root_mean_squared_error(yt, yp),
             "r2": r_squared(yt, yp),

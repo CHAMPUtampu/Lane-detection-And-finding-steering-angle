@@ -143,9 +143,10 @@ def _run_nn_pipeline(nn_images, models):
 
     Returns
     -------
-    nn_preds        : np.ndarray (N,)
-    condition_embeds: np.ndarray (N, 64)
-    weather_classes : list of str
+    nn_preds          : np.ndarray (N,)
+    condition_embeds  : np.ndarray (N, 64)
+    weather_classes   : list of str
+    weather_probs_all : np.ndarray (N, 5)  — raw softmax probabilities
     """
     import tensorflow as tf
     from models.weather_classifier import WEATHER_CLASSES
@@ -154,6 +155,7 @@ def _run_nn_pipeline(nn_images, models):
     all_embeds = []
     all_weather_idx = []
     all_nn_preds = []
+    all_weather_probs = []
 
     for start in range(0, n, INFER_BATCH):
         batch_img = tf.constant(nn_images[start:start + INFER_BATCH])
@@ -161,6 +163,7 @@ def _run_nn_pipeline(nn_images, models):
         # Weather classifier
         weather_probs, embed = models["weather_classifier"](batch_img, training=False)
         all_embeds.append(embed.numpy())
+        all_weather_probs.append(weather_probs.numpy())
         all_weather_idx.extend(np.argmax(weather_probs.numpy(), axis=-1).tolist())
 
         # Image enhancer
@@ -179,10 +182,11 @@ def _run_nn_pipeline(nn_images, models):
         if (start + INFER_BATCH) % 500 == 0 or start + INFER_BATCH >= n:
             print(f"    NN: {min(start + INFER_BATCH, n):,}/{n:,}")
 
-    all_embeds = np.concatenate(all_embeds, axis=0)          # (N, 64)
-    all_nn_preds = np.concatenate(all_nn_preds, axis=0)      # (N,)
+    all_embeds = np.concatenate(all_embeds, axis=0)               # (N, 64)
+    all_nn_preds = np.concatenate(all_nn_preds, axis=0)           # (N,)
+    all_weather_probs = np.concatenate(all_weather_probs, axis=0) # (N, 5)
     weather_names = [WEATHER_CLASSES[i] for i in all_weather_idx]
-    return all_nn_preds, all_embeds, weather_names
+    return all_nn_preds, all_embeds, weather_names, all_weather_probs
 
 
 def _run_fusion_pipeline(cv_preds, nn_preds, embeds, models):
@@ -208,14 +212,43 @@ def _run_fusion_pipeline(cv_preds, nn_preds, embeds, models):
     return np.concatenate(fused_preds, axis=0)  # (N,)
 
 
+def _run_fuzzy_fusion_pipeline(cv_preds, nn_preds, weather_probs_all):
+    """
+    Run the fuzzy logic fusion over all samples.
+
+    Parameters
+    ----------
+    cv_preds : np.ndarray (N,)
+    nn_preds : np.ndarray (N,)
+    weather_probs_all : np.ndarray (N, 5)
+
+    Returns
+    -------
+    fused_preds : np.ndarray (N,)
+    nn_trusts   : np.ndarray (N,)
+    """
+    from models.fuzzy_fusion import build_fuzzy_fusion
+
+    fuzzy = build_fuzzy_fusion()
+    n = len(cv_preds)
+    fused, trusts = fuzzy.fuse_batch(cv_preds, nn_preds, weather_probs_all)
+
+    print(
+        f"    Fuzzy: {n:,} samples  |  "
+        f"mean trust={trusts.mean():.3f}  "
+        f"min={trusts.min():.3f}  max={trusts.max():.3f}"
+    )
+    return fused, trusts
+
+
 def _print_table(overall, per_condition):
     """Print a formatted metrics table to stdout."""
     methods = list(overall.keys())
     conditions = sorted(per_condition[methods[0]].keys()) if per_condition else []
 
     col_w = 12
-    header = f"{'Method':<14}" + "".join(
-        [f"{'MAE':>{col_w}}", f"{'RMSE':>{col_w}}", f"{'R2':>{col_w}}"]
+    header = f"{'Method':<16}" + "".join(
+        [f"{'MSE':>{col_w}}", f"{'MAE':>{col_w}}", f"{'RMSE':>{col_w}}", f"{'R2':>{col_w}}"]
     )
     sep = "-" * len(header)
 
@@ -226,7 +259,8 @@ def _print_table(overall, per_condition):
     print(sep)
     for method, metrics in overall.items():
         print(
-            f"{method:<14}"
+            f"{method:<16}"
+            f"{metrics.get('mse', 0):>{col_w}.5f}"
             f"{metrics['mae']:>{col_w}.5f}"
             f"{metrics['rmse']:>{col_w}.5f}"
             f"{metrics['r2']:>{col_w}.4f}"
@@ -244,7 +278,8 @@ def _print_table(overall, per_condition):
                     continue
                 m = per_condition[method][cond]
                 print(
-                    f"{method:<14}"
+                    f"{method:<16}"
+                    f"{m.get('mse', 0):>{col_w}.5f}"
                     f"{m['mae']:>{col_w}.5f}"
                     f"{m['rmse']:>{col_w}.5f}"
                     f"{m['r2']:>{col_w}.4f}"
@@ -256,6 +291,7 @@ def _print_table(overall, per_condition):
 def evaluate():
     """Run full evaluation pipeline."""
     from evaluation.metrics import (
+        mean_squared_error,
         mean_absolute_error,
         root_mean_squared_error,
         r_squared,
@@ -285,6 +321,7 @@ def evaluate():
     can_cv = True
     can_nn = all(k in models for k in ("weather_classifier", "image_enhancer", "steering_net"))
     can_hybrid = can_nn and "fusion_model" in models
+    can_fuzzy = can_nn  # fuzzy fusion needs NN outputs but no trained fusion model
 
     if not can_nn:
         print("[evaluate] NOTE: NN/Hybrid pipelines skipped (models missing).")
@@ -310,6 +347,7 @@ def evaluate():
         cv_preds = np.zeros(n_samples, dtype=np.float32)
 
     overall_metrics["CV"] = {
+        "mse": float(mean_squared_error(gt_angles, cv_preds)),
         "mae": float(mean_absolute_error(gt_angles, cv_preds)),
         "rmse": float(root_mean_squared_error(gt_angles, cv_preds)),
         "r2": float(r_squared(gt_angles, cv_preds)),
@@ -318,11 +356,11 @@ def evaluate():
     # NN pipeline
     if can_nn:
         print("[evaluate] Running NN pipeline ...")
-        nn_preds, condition_embeds, weather_names = _run_nn_pipeline(
-            nn_images, models
-        )
+        nn_preds, condition_embeds, weather_names, weather_probs_all = \
+            _run_nn_pipeline(nn_images, models)
 
         overall_metrics["NN"] = {
+            "mse": float(mean_squared_error(gt_angles, nn_preds)),
             "mae": float(mean_absolute_error(gt_angles, nn_preds)),
             "rmse": float(root_mean_squared_error(gt_angles, nn_preds)),
             "r2": float(r_squared(gt_angles, nn_preds)),
@@ -346,14 +384,15 @@ def evaluate():
             for c, m in pc_cv.items()
         }
 
-        # Hybrid pipeline
+        # Hybrid pipeline (MLP fusion)
         if can_hybrid:
-            print("[evaluate] Running Hybrid pipeline ...")
+            print("[evaluate] Running Hybrid (MLP) pipeline ...")
             fused_preds = _run_fusion_pipeline(
                 cv_preds, nn_preds, condition_embeds, models
             )
 
-            overall_metrics["Hybrid"] = {
+            overall_metrics["Hybrid_MLP"] = {
+                "mse": float(mean_squared_error(gt_angles, fused_preds)),
                 "mae": float(mean_absolute_error(gt_angles, fused_preds)),
                 "rmse": float(root_mean_squared_error(gt_angles, fused_preds)),
                 "r2": float(r_squared(gt_angles, fused_preds)),
@@ -362,9 +401,31 @@ def evaluate():
             pc_hybrid = per_condition_metrics(
                 gt_angles.tolist(), fused_preds.tolist(), weather_names
             )
-            all_per_condition["Hybrid"] = {
+            all_per_condition["Hybrid_MLP"] = {
                 c: {k: float(v) if k != "count" else int(v) for k, v in m.items()}
                 for c, m in pc_hybrid.items()
+            }
+
+        # Fuzzy Hybrid pipeline
+        if can_fuzzy:
+            print("[evaluate] Running Fuzzy Hybrid pipeline ...")
+            fuzzy_preds, nn_trusts = _run_fuzzy_fusion_pipeline(
+                cv_preds, nn_preds, weather_probs_all
+            )
+
+            overall_metrics["Hybrid_Fuzzy"] = {
+                "mse": float(mean_squared_error(gt_angles, fuzzy_preds)),
+                "mae": float(mean_absolute_error(gt_angles, fuzzy_preds)),
+                "rmse": float(root_mean_squared_error(gt_angles, fuzzy_preds)),
+                "r2": float(r_squared(gt_angles, fuzzy_preds)),
+            }
+
+            pc_fuzzy = per_condition_metrics(
+                gt_angles.tolist(), fuzzy_preds.tolist(), weather_names
+            )
+            all_per_condition["Hybrid_Fuzzy"] = {
+                c: {k: float(v) if k != "count" else int(v) for k, v in m.items()}
+                for c, m in pc_fuzzy.items()
             }
 
     # ------------------------------------------------------------------

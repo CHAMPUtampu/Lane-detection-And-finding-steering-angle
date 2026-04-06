@@ -181,6 +181,73 @@ def getLaneCurveHybrid(img, models):
     return fused_steering, cv_steering, nn_steering, weather_name
 
 
+def getLaneCurveFuzzyHybrid(img, models, fuzzy_system):
+    """
+    Combine CV and NN steering via fuzzy logic inference.
+
+    Uses weather severity and steering disagreement as fuzzy inputs to
+    decide how much to trust the neural network vs the classical pipeline.
+
+    Parameters
+    ----------
+    img : np.ndarray
+        BGR uint8 frame of any spatial size.
+    models : dict
+        Keys: 'weather_classifier', 'image_enhancer', 'steering_net'.
+        Values: loaded tf.keras.Model instances.
+    fuzzy_system : FuzzyFusion
+        Initialised fuzzy inference system from models.fuzzy_fusion.
+
+    Returns
+    -------
+    tuple
+        (fused_steering, cv_steering, nn_steering, weather_name,
+         nn_trust, weather_severity)
+        All steering values are floats in [-1, 1].
+        nn_trust in [0, 1], weather_severity in [0, 1].
+    """
+    import tensorflow as tf
+    from models.weather_classifier import WEATHER_CLASSES
+
+    # CV steering
+    img_cv = cv2.resize(img, (480, 240))
+    cv_steering = Utilities.getLaneCurveHeadless(img_cv)
+
+    # NN steering + weather probs
+    rgb = img[:, :, ::-1].copy()
+    resized = cv2.resize(rgb, (224, 224)).astype(np.float32) / 255.0
+    input_tensor = tf.expand_dims(tf.constant(resized), axis=0)
+
+    weather_probs, condition_embedding = models['weather_classifier'](
+        input_tensor, training=False
+    )
+    weather_probs_np = weather_probs.numpy()[0]  # (5,)
+    weather_class_idx = int(np.argmax(weather_probs_np))
+    weather_name = WEATHER_CLASSES[weather_class_idx]
+
+    enhanced_img = models['image_enhancer'](
+        {'image_input': input_tensor, 'condition_input': condition_embedding},
+        training=False,
+    )
+    steering_tensor = models['steering_net'](
+        {'image_input': enhanced_img, 'condition_input': condition_embedding},
+        training=False,
+    )
+    nn_steering = float(steering_tensor.numpy()[0, 0])
+
+    # Fuzzy fusion
+    result = fuzzy_system.fuse(cv_steering, nn_steering, weather_probs_np)
+
+    return (
+        result['fused_steering'],
+        cv_steering,
+        nn_steering,
+        weather_name,
+        result['nn_trust'],
+        result['weather_severity'],
+    )
+
+
 if __name__ == '__main__':
     # ---------------------------------------------------------------
     # Argument parsing
@@ -188,9 +255,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="WeatherLane-Net lane detection")
     parser.add_argument(
         "--mode",
-        choices=["cv", "nn", "hybrid"],
+        choices=["cv", "nn", "hybrid", "fuzzy_hybrid"],
         default="cv",
-        help="Pipeline mode: cv (classical), nn (neural), hybrid (fusion). Default: cv",
+        help="Pipeline mode: cv (classical), nn (neural), hybrid (MLP fusion), fuzzy_hybrid (fuzzy logic fusion). Default: cv",
     )
     parser.add_argument(
         "--video",
@@ -232,8 +299,9 @@ if __name__ == '__main__':
         os.path.dirname(os.path.abspath(__file__)), "saved_models"
     )
     nn_models = None
+    fuzzy_system = None
 
-    if args.mode in ("nn", "hybrid"):
+    if args.mode in ("nn", "hybrid", "fuzzy_hybrid"):
         # Ensure project root on path so model imports work
         _root = os.path.dirname(os.path.abspath(__file__))
         if _root not in sys.path:
@@ -249,6 +317,7 @@ if __name__ == '__main__':
         }
         if args.mode == "hybrid":
             required["fusion_model"] = "fusion_model.keras"
+        # fuzzy_hybrid does NOT need fusion_model.keras — it uses fuzzy rules
 
         missing = [
             name
@@ -287,6 +356,10 @@ if __name__ == '__main__':
             nn_models["fusion_model"] = tf.keras.models.load_model(
                 os.path.join(SAVED_MODELS_DIR, "fusion_model.keras")
             )
+        if args.mode == "fuzzy_hybrid":
+            from models.fuzzy_fusion import build_fuzzy_fusion
+            fuzzy_system = build_fuzzy_fusion()
+            print("Fuzzy inference system built (no training needed).")
         print("Models loaded.")
 
     # ---------------------------------------------------------------
@@ -351,7 +424,7 @@ if __name__ == '__main__':
             )
             cv2.imshow("WeatherLane-Net [nn]", disp)
 
-        else:  # hybrid
+        elif args.mode == "hybrid":
             fused, cv_s, nn_s, weather_name = getLaneCurveHybrid(img, nn_models)
             print(
                 f"Steering  CV: {cv_s:.3f}  NN: {nn_s:.3f}  "
@@ -389,6 +462,47 @@ if __name__ == '__main__':
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 1,
             )
             cv2.imshow("WeatherLane-Net [hybrid]", disp)
+
+        else:  # fuzzy_hybrid
+            fused, cv_s, nn_s, weather_name, nn_trust, severity = \
+                getLaneCurveFuzzyHybrid(img, nn_models, fuzzy_system)
+            print(
+                f"Steering  CV: {cv_s:.3f}  NN: {nn_s:.3f}  "
+                f"Fuzzy: {fused:.3f}  Trust(NN): {nn_trust:.2f}  "
+                f"Severity: {severity:.2f}  Weather: {weather_name}"
+            )
+            disp = img.copy()
+            cv2.putText(
+                disp,
+                "Mode: fuzzy_hybrid",
+                (10, 20),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 0), 1,
+            )
+            cv2.putText(
+                disp,
+                f"Weather: {weather_name} (sev={severity:.2f})",
+                (10, 40),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1,
+            )
+            cv2.putText(
+                disp,
+                f"CV: {cv_s:.3f}",
+                (10, 60),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 200, 0), 1,
+            )
+            cv2.putText(
+                disp,
+                f"NN: {nn_s:.3f}",
+                (10, 80),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 200, 255), 1,
+            )
+            cv2.putText(
+                disp,
+                f"Fuzzy: {fused:.3f} (trust={nn_trust:.2f})",
+                (10, 100),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 1,
+            )
+            cv2.imshow("WeatherLane-Net [fuzzy_hybrid]", disp)
 
         key = cv2.waitKey(20) & 0xFF
         if key == ord('q'):
